@@ -13,11 +13,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import pe.edu.utp.tmspaucars.dtos.FiltroFacturasPendientesDTO;
+import pe.edu.utp.tmspaucars.dtos.FiltroReporteCobrosDTO;
 import pe.edu.utp.tmspaucars.dtos.programacion.FiltroReporteProgramacionDTO;
 import pe.edu.utp.tmspaucars.services.reportes.ExcelReporteService;
 import pe.edu.utp.tmspaucars.services.reportes.ReporteService;
 
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -79,18 +81,56 @@ public class ReporteExcelController {
         }
     }
 
+    @GetMapping("/comportamiento-pago")
+    public ResponseEntity<?> comportamientoPago(@ModelAttribute FiltroFacturasPendientesDTO filtro) {
+        try {
+            Map<String, Object> r = reporteService.comportamientoPago(filtro);
+            LinkedHashMap<String, List<Map<String, Object>>> hojas = new LinkedHashMap<>();
+            hojas.put("Resumen", List.of(fila(r, "tipo", "tipoFecha", "fechaInicio", "fechaFin",
+                    "totalClientes", "totalDocumentos")));
+            hojas.put("Clientes", lista(r.get("datos")));
+            hojas.put("Facturas", lista(r.get("facturas")));
+            return xlsx("comportamiento-pago", hojas);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
+        }
+    }
+
+    @GetMapping("/cobros")
+    public ResponseEntity<?> cobros(@ModelAttribute FiltroReporteCobrosDTO filtro) {
+        try {
+            Map<String, Object> reporte = reporteService.cobros(filtro);
+            List<Map<String, Object>> cobros = new ArrayList<>();
+            List<Map<String, Object>> facturas = new ArrayList<>();
+            for (Map<String, Object> cobro : lista(reporte.get("datos"))) {
+                Map<String, Object> filaCobro = new LinkedHashMap<>(cobro);
+                facturas.addAll(lista(filaCobro.remove("facturas")));
+                cobros.add(filaCobro);
+            }
+            LinkedHashMap<String, List<Map<String, Object>>> hojas = new LinkedHashMap<>();
+            hojas.put("Cobros", cobros);
+            hojas.put("Facturas", facturas);
+            return xlsx("cobros", hojas);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("detail", e.getMessage()));
+        }
+    }
+
     @GetMapping("/resumen-financiero")
     public ResponseEntity<?> resumenFinanciero(
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaInicio,
-            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaFin) {
+            @RequestParam(name = "fechaInicio", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaInicio,
+            @RequestParam(name = "fechaFin", required = false)
+            @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaFin) {
         try {
             Map<String, Object> r = reporteService.resumenFinanciero(fechaInicio, fechaFin);
             LinkedHashMap<String, List<Map<String, Object>>> hojas = new LinkedHashMap<>();
-            hojas.put("Resumen", List.of(fila(r, "fechaInicio", "fechaFin", "totalIngresos", "totalEgresos", "balance")));
+            hojas.put("Resumen", List.of(fila(r, "fechaInicio", "fechaFin", "totalIngresos", "totalEgresos", "balance",
+                    "egresosDisponibles")));
             hojas.put("Detalle por mes", lista(r.get("detallePorMes")));
             return xlsx("resumen-financiero", hojas);
         } catch (IllegalArgumentException e) {
-            return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
+            return ResponseEntity.badRequest().body(Map.of("detail", e.getMessage()));
         }
     }
 

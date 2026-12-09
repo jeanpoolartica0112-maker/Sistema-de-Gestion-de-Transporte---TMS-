@@ -1,6 +1,7 @@
 package pe.edu.utp.tmspaucars.dao.reportes.impl;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.jdbc.core.ColumnMapRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
@@ -13,6 +14,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 @Repository
 @RequiredArgsConstructor
@@ -22,6 +24,7 @@ public class ReporteDaoImpl implements ReporteDao {
 
     // Un viaje se considera "despachado" cuando ya salió: EN_RUTA o ENTREGADO
     private static final String ESTADOS_DESPACHADO = "('EN_RUTA','ENTREGADO')";
+    private static final int MYSQL_TABLA_INEXISTENTE = 1146;
 
     private static final String BASE_REPORTE_PROGRAMACION = """
             FROM programacion_unidades p
@@ -201,6 +204,62 @@ public class ReporteDaoImpl implements ReporteDao {
             ) abonos ON abonos.id_factura = f.id_factura
             WHERE 1=1 """);
         List<Object> params = new ArrayList<>();
+        filtrarClienteFactura(sql, params, filtro);
+        return consultarFacturas(sql, params, filtro, vencimiento, estado, true);
+    }
+
+    @Override
+    public List<Map<String, Object>> facturasComportamientoPago(FiltroFacturasPendientesDTO filtro,
+                                                                String vencimiento, String estado) {
+        StringBuilder sql = new StringBuilder("""
+                WITH documentos AS (
+                    SELECT f.id_factura, f.numero_factura, f.ruc, c.razon_social,
+                           f.fecha_emision, f.fecha_vcto, f.monto_total AS total_factura,
+                           CASE WHEN f.fecha_vcto < CURDATE() THEN 'VENCIDA' ELSE 'VIGENTE' END AS situacion
+                    FROM facturas f
+                    JOIN clientes c ON c.ruc = f.ruc
+                    WHERE f.monto_total > 0
+                """);
+        List<Object> params = new ArrayList<>();
+        filtrarClienteFactura(sql, params, filtro);
+        filtroFechaFactura(sql, params, filtro, "f.fecha_emision", "f.fecha_vcto");
+        sql.append("""
+                ), abonos_acumulados AS (
+                    SELECT d.id_factura, d.total_factura, a.fecha_abono, a.monto_cobrado,
+                           SUM(a.monto_cobrado) OVER (
+                               PARTITION BY d.id_factura ORDER BY a.fecha_abono, a.id_finanzas
+                               ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
+                           ) AS acumulado
+                    FROM documentos d
+                    JOIN finanzas a ON a.id_factura = d.id_factura
+                    WHERE a.estado_cobro IN ('PARCIAL', 'COBRADO') AND a.fecha_abono <= CURDATE()
+                ), abonos AS (
+                    SELECT id_factura, SUM(monto_cobrado) AS total_cobrado,
+                           MIN(CASE WHEN acumulado >= total_factura THEN fecha_abono END) AS fecha_pago_total
+                    FROM abonos_acumulados
+                    GROUP BY id_factura
+                ), pagos AS (
+                    SELECT d.*, COALESCE(a.total_cobrado, 0) AS total_cobrado,
+                           d.total_factura - COALESCE(a.total_cobrado, 0) AS saldo,
+                           CASE WHEN COALESCE(a.total_cobrado, 0) = 0 THEN 'PENDIENTE'
+                                WHEN a.total_cobrado >= d.total_factura THEN 'COBRADO'
+                                ELSE 'PARCIAL' END AS estado_cobro,
+                           CASE WHEN a.total_cobrado >= d.total_factura THEN a.fecha_pago_total END AS fecha_pago_total
+                    FROM documentos d
+                    LEFT JOIN abonos a ON a.id_factura = d.id_factura
+                )
+                SELECT * FROM pagos WHERE 1=1
+                """);
+        filtroSituacionFactura(sql, params, "situacion", vencimiento);
+        if (estado != null) {
+            sql.append(" AND estado_cobro = ? ");
+            params.add(estado);
+        }
+        sql.append(" ORDER BY razon_social, ruc, fecha_vcto, id_factura ");
+        return consultarConFechas(sql, params, "fecha_emision", "fecha_vcto", "fecha_pago_total");
+    }
+
+    private static void filtrarClienteFactura(StringBuilder sql, List<Object> params, FiltroFacturasPendientesDTO filtro) {
         if (filtro.filtro() != null && !filtro.filtro().isBlank()) {
             sql.append(" AND (f.ruc LIKE ? OR c.razon_social LIKE ?) ");
             String like = "%" + filtro.filtro().strip() + "%";
@@ -208,7 +267,6 @@ public class ReporteDaoImpl implements ReporteDao {
             params.add(like);
         }
         filtroLike(sql, params, "c.razon_social", filtro.razonSocial());
-        return consultarFacturas(sql, params, filtro, vencimiento, estado, true);
     }
 
     @Override
@@ -246,11 +304,8 @@ public class ReporteDaoImpl implements ReporteDao {
         String fechaVcto = porCobrar ? "fecha_vcto" : "fechaVcto";
         String estadoCobro = porCobrar ? "estado_cobro" : "estadoCobro";
         sql.append(" ) documentos WHERE 1=1 ");
-        filtroFecha(sql, params, "documentos." + fechaVcto, filtro.fechaInicio(), filtro.fechaFin());
-        if (vencimiento != null) {
-            sql.append(" AND documentos.situacion = ? ");
-            params.add(vencimiento);
-        }
+        filtroFechaFactura(sql, params, filtro, "documentos." + fechaEmision, "documentos." + fechaVcto);
+        filtroSituacionFactura(sql, params, "documentos.situacion", vencimiento);
         if (estado == null) {
             sql.append(" AND documentos.saldo > 0 ");
         } else {
@@ -258,11 +313,29 @@ public class ReporteDaoImpl implements ReporteDao {
             params.add(estado);
         }
         sql.append(" ORDER BY documentos.").append(fechaVcto).append(" ASC ");
+        return consultarConFechas(sql, params, fechaEmision, fechaVcto);
+    }
+
+    private static void filtroFechaFactura(StringBuilder sql, List<Object> params, FiltroFacturasPendientesDTO filtro,
+                                           String fechaEmision, String fechaVcto) {
+        String columna = filtro.tipoFecha() == FiltroFacturasPendientesDTO.TipoFecha.EMISION ? fechaEmision : fechaVcto;
+        filtroFecha(sql, params, columna, filtro.fechaInicio(), filtro.fechaFin());
+    }
+
+    private static void filtroSituacionFactura(StringBuilder sql, List<Object> params, String columna, String situacion) {
+        if (situacion != null) {
+            sql.append(" AND ").append(columna).append(" = ? ");
+            params.add(situacion);
+        }
+    }
+
+    private List<Map<String, Object>> consultarConFechas(StringBuilder sql, List<Object> params, String... fechas) {
         ColumnMapRowMapper mapper = new ColumnMapRowMapper();
         return jdbcTemplate.query(sql.toString(), (fila, numeroFila) -> {
             Map<String, Object> documento = mapper.mapRow(fila, numeroFila);
-            documento.put(fechaEmision, fila.getObject(fechaEmision, LocalDate.class));
-            documento.put(fechaVcto, fila.getObject(fechaVcto, LocalDate.class));
+            for (String fecha : fechas) {
+                documento.put(fecha, fila.getObject(fecha, LocalDate.class));
+            }
             return documento;
         }, params.toArray());
     }
@@ -281,7 +354,7 @@ public class ReporteDaoImpl implements ReporteDao {
     }
 
     @Override
-    public List<Map<String, Object>> egresosPorMes(LocalDate desde, LocalDate hasta) {
+    public Optional<List<Map<String, Object>>> egresosPorMes(LocalDate desde, LocalDate hasta) {
         StringBuilder sql = new StringBuilder("""
             SELECT DATE_FORMAT(e.fecha_pago, '%Y-%m') AS periodo,
                    COALESCE(SUM(e.monto_pagado), 0) AS total
@@ -290,7 +363,14 @@ public class ReporteDaoImpl implements ReporteDao {
         List<Object> params = new ArrayList<>();
         filtroFecha(sql, params, "e.fecha_pago", desde, hasta);
         sql.append(" GROUP BY DATE_FORMAT(e.fecha_pago, '%Y-%m') ORDER BY periodo ");
-        return consultar(sql, params);
+        try {
+            return Optional.of(consultar(sql, params));
+        } catch (BadSqlGrammarException e) {
+            if (e.getSQLException().getErrorCode() == MYSQL_TABLA_INEXISTENTE) {
+                return Optional.empty();
+            }
+            throw e;
+        }
     }
 
     private static final String METRICAS_VIAJES = """

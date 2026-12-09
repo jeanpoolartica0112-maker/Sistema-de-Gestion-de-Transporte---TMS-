@@ -1,6 +1,9 @@
 package pe.edu.utp.tmspaucars.services.finanzas;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
@@ -13,12 +16,14 @@ import pe.edu.utp.tmspaucars.dao.finanzas.FinanzasReporteDao;
 import pe.edu.utp.tmspaucars.dao.finanzas.FinanzasRepository;
 import pe.edu.utp.tmspaucars.dtos.CobroCreadoDTO;
 import pe.edu.utp.tmspaucars.dtos.CobroRequestDTO;
+import pe.edu.utp.tmspaucars.dtos.FiltroFacturasPendientesDTO;
 import pe.edu.utp.tmspaucars.models.Factura;
 import pe.edu.utp.tmspaucars.models.Finanzas;
 import pe.edu.utp.tmspaucars.models.ResumenCobro;
 
 import java.math.BigDecimal;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -39,8 +44,34 @@ public class FinanzasServiceImpl implements FinanzasService {
     }
 
     @Override
-    public List<Map<String, Object>> listarFinanzasPorFactura() {
-        return finanzasReporteDao.listarFinanzasPorFactura();
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Page<Map<String, Object>> listarFinanzasPorFactura(FiltroFacturasPendientesDTO filtro, Integer pagina,
+                                                              Integer tamanioPagina) {
+        if (!"COBRAR".equals(filtro.tipoNormalizado())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La lista de facturas admite tipo COBRAR.");
+        }
+        if (filtro.fechaInicio() != null && filtro.fechaFin() != null && filtro.fechaInicio().isAfter(filtro.fechaFin())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "La fecha de inicio no puede ser mayor a la fecha fin.");
+        }
+        Pageable pageable = Pageable.unpaged();
+        if (pagina != null || tamanioPagina != null) {
+            try {
+                pageable = PageRequest.of(pagina == null ? 0 : pagina, tamanioPagina == null ? 100 : tamanioPagina);
+            } catch (IllegalArgumentException e) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                        "La página debe ser mayor o igual a cero y el tamaño de página debe ser positivo.");
+            }
+        }
+
+        String vencimiento;
+        String estado;
+        try {
+            vencimiento = filtro.vencimientoNormalizado();
+            estado = filtro.estadoCobroNormalizado();
+        } catch (IllegalArgumentException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+        return finanzasReporteDao.listarFinanzasPorFactura(filtro, vencimiento, estado, pageable);
     }
 
     @Override
@@ -51,6 +82,21 @@ public class FinanzasServiceImpl implements FinanzasService {
     @Override
     public List<Map<String, Object>> listarBancosActivos() {
         return cobroDao.listarBancosActivos();
+    }
+
+    @Override
+    public List<Map<String, Object>> listarCobros() {
+        return cobroDao.listarCobros();
+    }
+
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String, Object> obtenerCobro(Integer idCobro) {
+        Map<String, Object> resumen = cobroDao.obtenerResumen(idCobro)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "El cobro no existe."));
+        Map<String, Object> detalle = new LinkedHashMap<>(resumen);
+        detalle.put("facturas", cobroDao.listarFacturasDelCobro(idCobro));
+        return detalle;
     }
 
     @Override

@@ -7,6 +7,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -17,6 +18,7 @@ import org.springframework.web.server.ResponseStatusException;
 import pe.edu.utp.tmspaucars.dtos.CobroCreadoDTO;
 import pe.edu.utp.tmspaucars.dtos.CobroRequestDTO;
 import pe.edu.utp.tmspaucars.dtos.FacturaRequestDTO;
+import pe.edu.utp.tmspaucars.dtos.FiltroFacturasPendientesDTO;
 import pe.edu.utp.tmspaucars.services.facturas.FacturaService;
 import pe.edu.utp.tmspaucars.services.finanzas.FinanzasService;
 
@@ -32,8 +34,18 @@ public class FinanzasController {
     private final FacturaService facturaService;
 
     @GetMapping({"", "/"})
-    public List<Map<String, Object>> listarFinanzasPorFactura() {
-        return finanzasService.listarFinanzasPorFactura();
+    public ResponseEntity<List<Map<String, Object>>> listarFinanzasPorFactura(
+            @ModelAttribute FiltroFacturasPendientesDTO filtro,
+            @RequestParam(name = "pagina", required = false) Integer pagina,
+            @RequestParam(name = "tamanioPagina", required = false) Integer tamanioPagina) {
+        var resultado = finanzasService.listarFinanzasPorFactura(filtro, pagina, tamanioPagina);
+        var respuesta = ResponseEntity.ok();
+        if (resultado.getPageable().isPaged()) {
+            respuesta.header("X-Total-Registros", Long.toString(resultado.getTotalElements()))
+                    .header("X-Pagina-Actual", Integer.toString(resultado.getNumber()))
+                    .header("X-Total-Paginas", Integer.toString(resultado.getTotalPages()));
+        }
+        return respuesta.body(resultado.getContent());
     }
 
     @GetMapping("/lista-general")
@@ -53,9 +65,22 @@ public class FinanzasController {
         return finanzasService.listarBancosActivos();
     }
 
+    @GetMapping("/cobros")
+    public List<Map<String, Object>> listarCobros() {
+        return finanzasService.listarCobros();
+    }
+
     @PostMapping("/cobros")
     public ResponseEntity<CobroCreadoDTO> registrarCobro(@Valid @RequestBody CobroRequestDTO datos) {
         return ResponseEntity.status(HttpStatus.CREATED).body(finanzasService.registrarCobro(datos));
+    }
+
+    @GetMapping("/cobros/{idCobro}")
+    public Map<String, Object> obtenerCobro(@PathVariable Integer idCobro) {
+        if (idCobro <= 0) {
+            throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, "El id del cobro debe ser positivo.");
+        }
+        return finanzasService.obtenerCobro(idCobro);
     }
 
     @PostMapping("/facturas")
