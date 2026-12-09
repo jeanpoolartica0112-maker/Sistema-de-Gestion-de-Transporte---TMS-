@@ -9,6 +9,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import pe.edu.utp.tmspaucars.dao.GuiaRepository;
+import pe.edu.utp.tmspaucars.dao.programacion.HistorialProgramacionDao;
 import pe.edu.utp.tmspaucars.dao.programacion.ProgramacionMonitoreoDao;
 import pe.edu.utp.tmspaucars.dao.programacion.ProgramacionRepository;
 import pe.edu.utp.tmspaucars.dtos.ProgramacionResponseDTO;
@@ -26,11 +27,12 @@ import static org.mockito.Mockito.*;
 class MonitoreoServiceImplTest {
 
     @Mock private ProgramacionMonitoreoDao monitoreoDao;
+    @Mock private HistorialProgramacionDao historialDao;
     @Mock private ProgramacionRepository programacionRepository;
     @Mock private GuiaRepository guiaRepository;
 
     private MonitoreoServiceImpl servicio() {
-        return new MonitoreoServiceImpl(monitoreoDao, programacionRepository, guiaRepository);
+        return new MonitoreoServiceImpl(monitoreoDao, historialDao, programacionRepository, guiaRepository);
     }
 
     private void viajeEnEstado(EstadoProgramacion estado) {

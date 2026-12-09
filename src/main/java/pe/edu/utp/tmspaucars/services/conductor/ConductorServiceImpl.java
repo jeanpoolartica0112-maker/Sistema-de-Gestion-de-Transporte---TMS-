@@ -25,6 +25,17 @@ public class ConductorServiceImpl implements ConductorService {
     }
 
     @Override
+    public List<Conductor> buscarConductores(String filtro) {
+        if (filtro == null || filtro.isBlank()) {
+            return listarConductores();
+        }
+
+        String termino = filtro.strip();
+        return conductorRepository.findByIdConductorContainingOrNombresContainingIgnoreCaseOrApellidosContainingIgnoreCase(
+                termino, termino, termino);
+    }
+
+    @Override
     public Optional<Conductor> obtenerConductorPorId(String dni) {
         return conductorRepository.findById(dni);
     }

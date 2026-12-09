@@ -6,14 +6,17 @@ import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import pe.edu.utp.tmspaucars.dao.GuiaRepository;
+import pe.edu.utp.tmspaucars.dao.programacion.HistorialProgramacionDao;
 import pe.edu.utp.tmspaucars.dao.programacion.ProgramacionMonitoreoDao;
 import pe.edu.utp.tmspaucars.dao.programacion.ProgramacionRepository;
 import pe.edu.utp.tmspaucars.dtos.ProgramacionResponseDTO;
-import pe.edu.utp.tmspaucars.dtos.programacion.FiltroMonitoreoDTO;
+import pe.edu.utp.tmspaucars.dtos.programacion.FiltroViajeDTO;
+import pe.edu.utp.tmspaucars.dtos.programacion.IncidenciaRequestDTO;
 import pe.edu.utp.tmspaucars.models.EstadoProgramacion;
 import pe.edu.utp.tmspaucars.models.ProgramacionUnidad;
 
 import java.util.Map;
+import java.util.NoSuchElementException;
 
 @Slf4j
 @Service
@@ -21,12 +24,23 @@ import java.util.Map;
 public class MonitoreoServiceImpl implements MonitoreoService {
 
     private final ProgramacionMonitoreoDao monitoreoDao;
+    private final HistorialProgramacionDao historialDao;
     private final ProgramacionRepository programacionRepository;
     private final GuiaRepository guiaRepository;
 
     @Override
-    public Map<String, Object> listarMonitoreoPaginados(FiltroMonitoreoDTO filtro) {
+    public Map<String, Object> listarMonitoreoPaginados(FiltroViajeDTO filtro) {
         return monitoreoDao.listarMonitoreoPaginados(filtro);
+    }
+
+    @Override
+    public void agregarIncidencia(Integer codigoViaje, IncidenciaRequestDTO dto) {
+        if (!historialDao.agregarIncidencia(codigoViaje, dto.incidencia(), dto.idUsuario())) {
+            if (!programacionRepository.existsById(codigoViaje)) {
+                throw new NoSuchElementException("No se encontró el viaje con ID: " + codigoViaje);
+            }
+            throw new IllegalArgumentException("No se encontró el usuario con ID: " + dto.idUsuario());
+        }
     }
 
     @Override

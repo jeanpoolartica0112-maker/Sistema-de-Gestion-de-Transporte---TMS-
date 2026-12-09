@@ -15,16 +15,17 @@ public record ProgramacionResponseDTO(
         String idConductor,
         String origen,
         String destino,
+        String detalle,
         BigDecimal montoFlete,
-        EstadoProgramacion estadoProgramacion,
-        String incidencia) {
+        EstadoProgramacion estadoProgramacion
+) {
 
     public static ProgramacionResponseDTO from(ProgramacionUnidad p) {
         return new ProgramacionResponseDTO(
                 p.getCodigoViaje(), p.getRuc(), p.getFechaProgramacion(),
                 p.getTracto(), p.getAcoplado(), p.getIdConductor(),
-                p.getOrigen(), p.getDestino(), p.getMontoFlete(),
-                p.getEstadoProgramacion(), p.getIncidencia());
+                p.getOrigen(), p.getDestino(), p.getDetalle(), p.getMontoFlete(),
+                p.getEstadoProgramacion());
     }
 
 }

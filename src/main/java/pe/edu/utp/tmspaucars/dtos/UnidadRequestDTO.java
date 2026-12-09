@@ -10,5 +10,5 @@ public record UnidadRequestDTO(
         String certificadoVehicular,
         LocalDate fechaSoat,
         LocalDate fechaRevisionTecnica,
-        LocalDate fechaPermisoMtc
+        Integer idUsuario
 ) {}

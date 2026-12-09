@@ -5,8 +5,10 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import org.springframework.stereotype.Repository;
+import pe.edu.utp.tmspaucars.dao.programacion.FiltrosProgramacionSql;
+import pe.edu.utp.tmspaucars.dao.programacion.HistorialProgramacionDao;
 import pe.edu.utp.tmspaucars.dao.programacion.ProgramacionMonitoreoDao;
-import pe.edu.utp.tmspaucars.dtos.programacion.FiltroMonitoreoDTO;
+import pe.edu.utp.tmspaucars.dtos.programacion.FiltroViajeDTO;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -18,9 +20,15 @@ import java.util.Map;
 public class ProgramacionMonitoreoDaoImpl implements ProgramacionMonitoreoDao {
 
     private final JdbcTemplate jdbcTemplate;
+    private final HistorialProgramacionDao historialDao;
 
     @Override
-    public Map<String, Object> listarMonitoreoPaginados(FiltroMonitoreoDTO filtro) {
+    public Map<String, Object> listarMonitoreoPaginados(FiltroViajeDTO filtro) {
+        int pagina = filtro.pagina() == null ? 0 : filtro.pagina();
+        int limite = filtro.tamanioPagina() == null ? 100 : filtro.tamanioPagina();
+        Preconditions.checkArgument(pagina >= 0, "La página no puede ser negativa.");
+        Preconditions.checkArgument(limite > 0 && limite <= 100, "El tamaño de página debe estar entre 1 y 100.");
+
         StringBuilder sqlBase = new StringBuilder("""
             FROM programacion_unidades p
             left join guias g on g.codigo_viaje = p.codigo_viaje and g.tipo_guia = '31'
@@ -31,17 +39,7 @@ public class ProgramacionMonitoreoDaoImpl implements ProgramacionMonitoreoDao {
             where 1=1
             """);
 
-        List<Object> parametros = new ArrayList<>();
-
-        if (filtro.estado() != null && !filtro.estado().isBlank()) {
-            sqlBase.append(" AND p.estado_programacion LIKE ? ");
-            parametros.add("%" + filtro.estado().trim() + "%");
-        }
-
-        if (filtro.placa() != null && !filtro.placa().isBlank()) {
-            sqlBase.append(" AND p.tracto LIKE ? ");
-            parametros.add("%" + filtro.placa().trim().toUpperCase() + "%");
-        }
+        List<Object> parametros = FiltrosProgramacionSql.aplicar(sqlBase, filtro);
 
         // --- 2. Consulta para saber el TOTAL de registros (para la paginación) ---
         String sqlCount = "SELECT COUNT(DISTINCT p.codigo_viaje) " + sqlBase.toString();
@@ -57,29 +55,20 @@ public class ProgramacionMonitoreoDaoImpl implements ProgramacionMonitoreoDao {
                 p.tracto, p.acoplado,
                 concat(co.nombres, ' ', co.apellidos) as conductor, 
                 p.origen, p.destino,
-                p.estado_programacion, p.incidencia,
-                g.recibida
+                p.estado_programacion,
+                ANY_VALUE(g.recibida) AS recibida
             """ + sqlBase.toString() + """
             group by p.codigo_viaje
             order by p.codigo_viaje desc
             LIMIT ? OFFSET ?
             """;
 
-        Preconditions.checkArgument(filtro.pagina() == null || filtro.pagina() >= 0,
-                "La página no puede ser negativa.");
-        Preconditions.checkArgument(filtro.tamanioPagina() == null || (filtro.tamanioPagina() > 0 && filtro.tamanioPagina() <= 100),
-                "El tamaño de página debe estar entre 1 y 100.");
-
-        // 5. Paginación
-        int limite = (filtro.tamanioPagina() != null) ? filtro.tamanioPagina() : 100;
-        int pagina = (filtro.pagina() != null) ? filtro.pagina() : 0;
-        int offset = pagina * limite;
-
         List<Object> parametrosData = new ArrayList<>(parametros);
         parametrosData.add(limite);
-        parametrosData.add(offset);
+        parametrosData.add((long) pagina * limite);
 
         List<Map<String, Object>> datosPagina = jdbcTemplate.queryForList(sqlData, parametrosData.toArray());
+        historialDao.cargarIncidencias(datosPagina, "codigo_viaje", true);
 
         // 6. Estructura de respuesta
         Map<String, Object> respuesta = new HashMap<>();

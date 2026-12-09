@@ -1,6 +1,7 @@
 package pe.edu.utp.tmspaucars.models;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
@@ -17,7 +18,6 @@ import java.time.LocalDate;
 @AllArgsConstructor
 @Builder
 public class Conductor {
-
     @Id
     @Column(name = "id_conductor", length = 10)
     @NotBlank(message = "El DNI (idConductor) es obligatorio")
@@ -40,9 +40,14 @@ public class Conductor {
 
     @Column(name = "vcto_licencia", nullable = false)
     @JsonFormat(pattern = "yyyy-MM-dd") // <-- AGREGA ESTO
-    private LocalDate vctoLicencia;
+        private LocalDate vctoLicencia;
 
     @Column(name = "estado_disponibilidad", nullable = false, length = 45)
     private String estadoDisponibilidad;
+
+    @JsonProperty(access = JsonProperty.Access.READ_ONLY)
+    public EstadoVigencia getEstadoLicencia() {
+        return EstadoVigencia.desdeFechaVencimiento(vctoLicencia, LocalDate.now());
+    }
 
 }

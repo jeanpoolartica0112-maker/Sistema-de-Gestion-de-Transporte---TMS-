@@ -38,15 +38,15 @@ public class ProgramacionUnidad {
     @Column(name = "destino", nullable = false)
     private String destino;
 
+    @Column(name = "detalle", nullable = false)
+    private String detalle;
+
     @Column(name = "monto_flete", nullable = false)
     private BigDecimal montoFlete;
 
     @Enumerated(EnumType.STRING) // Guarda el texto (PROGRAMADO) y no un número
     @Column(name = "estado_programacion", nullable = false)
     private EstadoProgramacion estadoProgramacion;
-
-    @Column(name = "incidencia", nullable = false)
-    private String incidencia = ""; // Valor por defecto
 
     @Column(name = "fecha_registro", updatable = false)
     private LocalDateTime fechaRegistro;
@@ -57,7 +57,6 @@ public class ProgramacionUnidad {
     // Método para asignar valores por defecto antes de guardar
     @PrePersist
     public void prePersist() {
-        if (this.incidencia == null) this.incidencia = "";
         if (this.fechaRegistro == null) this.fechaRegistro = LocalDateTime.now();
         if (this.estadoProgramacion == null) this.estadoProgramacion = EstadoProgramacion.PROGRAMADO;
     }

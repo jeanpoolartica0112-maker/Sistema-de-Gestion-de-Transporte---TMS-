@@ -38,7 +38,7 @@ class ValidacionesProgramacionTest {
 
     private ProgramacionRequestDTO dto() {
         return new ProgramacionRequestDTO("20123456789", LocalDate.now().plusDays(1),
-                "ABC123", "XYZ789", "C001", "Lima", "Arequipa", new BigDecimal("3500.00"), 1);
+                "ABC123", "XYZ789", "C001", "Lima", "Arequipa", "Traslado de carga", new BigDecimal("3500.00"), 1);
     }
 
     private Conductor conductor(LocalDate vcto, String estado) {
@@ -53,13 +53,12 @@ class ValidacionesProgramacionTest {
         u.setPlaca(placa);
         u.setFechaSoat(soat);
         u.setFechaRevisionTecnica(revision);
-        u.setFechaPermisoMtc(vigente);
         return u;
     }
 
     private void stubUnidades(Unidad tracto, Unidad acoplado) {
-        when(unidadRepository.findById("ABC123")).thenReturn(Optional.of(tracto));
-        when(unidadRepository.findById("XYZ789")).thenReturn(Optional.of(acoplado));
+        when(unidadRepository.findParaAsignarByPlaca("ABC123")).thenReturn(Optional.of(tracto));
+        when(unidadRepository.findParaAsignarByPlaca("XYZ789")).thenReturn(Optional.of(acoplado));
     }
 
     // ---------- Cliente ----------
@@ -129,7 +128,7 @@ class ValidacionesProgramacionTest {
     // ---------- Unidades ----------
     @Test
     void tracto_inexistente_lanzaExcepcion() {
-        when(unidadRepository.findById("ABC123")).thenReturn(Optional.empty());
+        when(unidadRepository.findParaAsignarByPlaca("ABC123")).thenReturn(Optional.empty());
         var v = new ValidarVigenciasUnidad(unidadRepository);
 
         assertThrows(RuntimeException.class, () -> v.validar(dto()));

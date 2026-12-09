@@ -16,10 +16,10 @@ public class ValidarVigenciasUnidad implements ValidacionProgramacion {
 
     @Override
     public void validar(ProgramacionRequestDTO programacion) {
-        Unidad tracto = unidadRepository.findById(programacion.tracto())
+        Unidad tracto = unidadRepository.findParaAsignarByPlaca(programacion.tracto())
                 .orElseThrow(() -> new RuntimeException("Error: El tracto " + programacion.tracto() + " no existe."));
 
-        Unidad acoplado = unidadRepository.findById(programacion.acoplado())
+        Unidad acoplado = unidadRepository.findParaAsignarByPlaca(programacion.acoplado())
                 .orElseThrow(() -> new RuntimeException("Error: El acoplado " + programacion.acoplado() + " no existe."));
 
         LocalDate hoy = LocalDate.now();

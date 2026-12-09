@@ -2,6 +2,7 @@ package pe.edu.utp.tmspaucars.controllers;
 
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -13,6 +14,7 @@ import pe.edu.utp.tmspaucars.dao.UsuarioRepository;
 import pe.edu.utp.tmspaucars.dtos.LoginRequestDTO;
 import pe.edu.utp.tmspaucars.dtos.LoginResponseDTO;
 import pe.edu.utp.tmspaucars.models.Usuario;
+import pe.edu.utp.tmspaucars.seguridad.TokenService;
 
 import java.util.Optional;
 
@@ -23,6 +25,7 @@ public class AuthController {
 
     private final UsuarioRepository usuarioRepository;
     private final PasswordEncoder passwordEncoder;
+    private final TokenService tokenService;
 
     @PostMapping("/login")
     public ResponseEntity<?> login(@Valid @RequestBody LoginRequestDTO dto) {
@@ -38,7 +41,10 @@ public class AuthController {
         }
 
         Usuario u = encontrado.get();
-        return ResponseEntity.ok(new LoginResponseDTO(
-                u.getIdUsuario(), u.getUsername(), u.getNombreCompleto(), u.getRol()));
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(new LoginResponseDTO(
+                        u.getIdUsuario(), u.getUsername(), u.getNombreCompleto(), u.getRol(),
+                        tokenService.emitir(u.getIdUsuario()), TokenService.VIGENCIA.toSeconds()));
     }
 }

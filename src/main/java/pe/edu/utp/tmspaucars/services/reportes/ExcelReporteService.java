@@ -105,6 +105,8 @@ public class ExcelReporteService {
     private void escribirCelda(Cell c, Object v, Estilos e) {
         if (v == null) {
             c.setBlank();
+        } else if (v instanceof Boolean b) {
+            c.setCellValue(b);
         } else if (v instanceof BigDecimal b) {
             c.setCellValue(b.doubleValue());
             c.setCellStyle(b.scale() > 0 ? e.moneda() : e.entero());
@@ -136,7 +138,7 @@ public class ExcelReporteService {
 
     // "montoFlete" -> "Monto Flete"
     private String titulo(String clave) {
-        String[] partes = clave.split("(?<=[a-z0-9])(?=[A-Z])");
+        String[] partes = clave.split("_|(?<=[a-z0-9])(?=[A-Z])");
         StringBuilder sb = new StringBuilder();
         for (String p : partes) {
             if (sb.length() > 0) sb.append(' ');
