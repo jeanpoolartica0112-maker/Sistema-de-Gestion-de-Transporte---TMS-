@@ -6,6 +6,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import pe.edu.utp.tmspaucars.dtos.GuiaRequestDTO;
 import pe.edu.utp.tmspaucars.dtos.GuiaResponseDTO;
+import pe.edu.utp.tmspaucars.services.guia.GuiaDuplicadaException;
 import pe.edu.utp.tmspaucars.services.guia.GuiaService;
 
 import java.util.List;
@@ -18,9 +19,11 @@ public class GuiaController {
     private final GuiaService guiaService;
 
     @PostMapping
-    public ResponseEntity<?> crear(@RequestBody GuiaRequestDTO dto) {
+    public ResponseEntity<?> crear(@RequestBody List<GuiaRequestDTO> guias) {
         try {
-            return ResponseEntity.status(HttpStatus.CREATED).body(guiaService.crearGuia(dto));
+            return ResponseEntity.status(HttpStatus.CREATED).body(guiaService.crearGuias(guias));
+        } catch (GuiaDuplicadaException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(e.getMessage());
         } catch (RuntimeException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }

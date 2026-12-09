@@ -2,7 +2,11 @@ package pe.edu.utp.tmspaucars.services.reportes;
 
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 import pe.edu.utp.tmspaucars.dao.reportes.ReporteDao;
+import pe.edu.utp.tmspaucars.dtos.FiltroFacturasPendientesDTO;
+import pe.edu.utp.tmspaucars.dtos.programacion.FiltroReporteProgramacionDTO;
 import pe.edu.utp.tmspaucars.models.EstadoProgramacion;
 
 import java.math.BigDecimal;
@@ -10,6 +14,7 @@ import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -55,19 +60,8 @@ public class ReporteServiceImpl implements ReporteService {
     }
 
     @Override
-    public Map<String, Object> viajesPorEstado(String estado, LocalDate desde, LocalDate hasta) {
-        validarRango(desde, hasta);
-
-        String estadoNormalizado = null;
-        if (estado != null && !estado.isBlank()) {
-            try {
-                estadoNormalizado = EstadoProgramacion.valueOf(estado.trim().toUpperCase().replace(' ', '_')).name();
-            } catch (IllegalArgumentException e) {
-                throw new IllegalArgumentException("Estado inválido. Valores permitidos: PROGRAMADO, EN_RUTA, ENTREGADO, CANCELADO");
-            }
-        }
-
-        // Resumen con los 4 estados siempre presentes (aunque tengan 0 viajes)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String, Object> viajesPorEstado(FiltroReporteProgramacionDTO filtro) {
         Map<String, Map<String, Object>> resumen = new LinkedHashMap<>();
         for (EstadoProgramacion e : EstadoProgramacion.values()) {
             Map<String, Object> fila = new LinkedHashMap<>();
@@ -76,7 +70,7 @@ public class ReporteServiceImpl implements ReporteService {
             fila.put("montoFlete", BigDecimal.ZERO);
             resumen.put(e.name(), fila);
         }
-        for (Map<String, Object> r : reporteDao.resumenViajesPorEstado(desde, hasta)) {
+        for (Map<String, Object> r : reporteDao.resumenViajesPorEstado(filtro)) {
             Map<String, Object> fila = resumen.get(String.valueOf(r.get("estado")));
             if (fila != null) {
                 fila.put("cantidad", ((Number) r.get("cantidad")).longValue());
@@ -84,39 +78,67 @@ public class ReporteServiceImpl implements ReporteService {
             }
         }
 
-        Map<String, Object> resp = new LinkedHashMap<>(rango(desde, hasta));
+        Map<String, Object> resp = new LinkedHashMap<>(rango(filtro.fechaInicio(), filtro.fechaFin()));
         resp.put("resumen", new ArrayList<>(resumen.values()));
-        resp.put("viajes", reporteDao.detalleViajes(estadoNormalizado, desde, hasta));
+        resp.put("viajes", reporteDao.detalleViajes(filtro));
+        resp.put("incidencias", reporteDao.incidenciasViajes(filtro));
         return resp;
     }
 
     @Override
-    public Map<String, Object> facturasPendientes(String tipo, String filtro, boolean soloVencidas) {
-        String t = tipo == null ? "COBRAR" : tipo.trim().toUpperCase();
-        List<Map<String, Object>> datos;
-        switch (t) {
-            case "COBRAR" -> datos = reporteDao.facturasPorCobrar(filtro, soloVencidas);
-            case "PAGAR" -> datos = reporteDao.facturasPorPagar(filtro, soloVencidas);
+    public Map<String, Object> facturasPendientes(FiltroFacturasPendientesDTO filtro) {
+        validarRango(filtro.fechaInicio(), filtro.fechaFin());
+        String tipo = filtro.tipo() == null || filtro.tipo().isBlank()
+                ? "COBRAR" : filtro.tipo().strip().toUpperCase(Locale.ROOT);
+        String vencimiento = estadoVencimiento(filtro);
+        String estadoCobro = estadoCobro(filtro.estadoCobro(), tipo);
+        List<Map<String, Object>> datos = switch (tipo) {
+            case "COBRAR" -> reporteDao.facturasPorCobrar(filtro, vencimiento, estadoCobro);
+            case "PAGAR" -> reporteDao.facturasPorPagar(filtro, vencimiento, estadoCobro);
             default -> throw new IllegalArgumentException("Tipo inválido. Use COBRAR o PAGAR");
-        }
+        };
 
         BigDecimal totalSaldo = BigDecimal.ZERO;
         BigDecimal totalVencido = BigDecimal.ZERO;
         for (Map<String, Object> d : datos) {
-            BigDecimal saldo = dec(d.get("saldo"));
+            BigDecimal saldo = dec(d.get("saldo")).max(BigDecimal.ZERO);
             totalSaldo = totalSaldo.add(saldo);
-            if (d.get("diasVencido") != null && ((Number) d.get("diasVencido")).longValue() > 0) {
+            if ("VENCIDA".equals(d.get("situacion"))) {
                 totalVencido = totalVencido.add(saldo);
             }
         }
 
         Map<String, Object> resp = new LinkedHashMap<>();
-        resp.put("tipo", t);
+        resp.put("tipo", tipo);
         resp.put("totalDocumentos", datos.size());
         resp.put("totalSaldo", totalSaldo);
         resp.put("totalVencido", totalVencido);
         resp.put("datos", datos);
         return resp;
+    }
+
+    private static String estadoVencimiento(FiltroFacturasPendientesDTO filtro) {
+        String estado = filtro.estadoVencimiento();
+        if (estado == null || estado.isBlank()) {
+            return Boolean.TRUE.equals(filtro.soloVencidas()) ? "VENCIDA" : null;
+        }
+        return switch (estado.strip().toUpperCase(Locale.ROOT)) {
+            case "VIGENTE" -> "VIGENTE";
+            case "VENCIDA", "VENCIDO" -> "VENCIDA";
+            default -> throw new IllegalArgumentException("Estado de vencimiento inválido. Use VIGENTE o VENCIDA.");
+        };
+    }
+
+    private static String estadoCobro(String estado, String tipo) {
+        if (estado == null || estado.isBlank()) {
+            return null;
+        }
+        return switch (estado.strip().toUpperCase(Locale.ROOT)) {
+            case "PENDIENTE" -> "PENDIENTE";
+            case "PARCIAL" -> "PARCIAL";
+            case "COBRADO", "COBRADA", "PAGADO", "PAGADA" -> "PAGAR".equals(tipo) ? "PAGADO" : "COBRADO";
+            default -> throw new IllegalArgumentException("Estado de cobro inválido. Use PENDIENTE, PARCIAL o COBRADO.");
+        };
     }
 
     @Override

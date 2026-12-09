@@ -1,9 +1,13 @@
 package pe.edu.utp.tmspaucars.dao.reportes.impl;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.jdbc.core.ColumnMapRowMapper;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
+import pe.edu.utp.tmspaucars.dao.programacion.FiltrosProgramacionSql;
 import pe.edu.utp.tmspaucars.dao.reportes.ReporteDao;
+import pe.edu.utp.tmspaucars.dtos.FiltroFacturasPendientesDTO;
+import pe.edu.utp.tmspaucars.dtos.programacion.FiltroReporteProgramacionDTO;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -18,6 +22,12 @@ public class ReporteDaoImpl implements ReporteDao {
 
     // Un viaje se considera "despachado" cuando ya salió: EN_RUTA o ENTREGADO
     private static final String ESTADOS_DESPACHADO = "('EN_RUTA','ENTREGADO')";
+
+    private static final String BASE_REPORTE_PROGRAMACION = """
+            FROM programacion_unidades p
+            JOIN clientes c ON c.ruc = p.ruc
+            JOIN conductores co ON co.id_conductor = p.id_conductor
+            """;
 
     // ---------- helpers (las columnas son constantes internas, nunca input del usuario) ----------
     private static void filtroFecha(StringBuilder sql, List<Object> params, String columna,
@@ -94,21 +104,19 @@ public class ReporteDaoImpl implements ReporteDao {
     }
 
     @Override
-    public List<Map<String, Object>> resumenViajesPorEstado(LocalDate desde, LocalDate hasta) {
+    public List<Map<String, Object>> resumenViajesPorEstado(FiltroReporteProgramacionDTO filtro) {
         StringBuilder sql = new StringBuilder("""
             SELECT p.estado_programacion AS estado,
                    COUNT(*) AS cantidad,
                    COALESCE(SUM(p.monto_flete), 0) AS montoFlete
-            FROM programacion_unidades p
-            WHERE 1=1 """);
-        List<Object> params = new ArrayList<>();
-        filtroFecha(sql, params, "p.fecha_programacion", desde, hasta);
+            """ + BASE_REPORTE_PROGRAMACION);
+        List<Object> params = filtrarViajes(sql, filtro, null);
         sql.append(" GROUP BY p.estado_programacion ");
         return consultar(sql, params);
     }
 
     @Override
-    public List<Map<String, Object>> detalleViajes(String estado, LocalDate desde, LocalDate hasta) {
+    public List<Map<String, Object>> detalleViajes(FiltroReporteProgramacionDTO filtro) {
         StringBuilder sql = new StringBuilder("""
             SELECT p.codigo_viaje AS codigoViaje,
                    DATE_FORMAT(p.fecha_programacion, '%d-%m-%Y') AS fechaProgramacion,
@@ -118,64 +126,95 @@ public class ReporteDaoImpl implements ReporteDao {
                    CONCAT(co.nombres, ' ', co.apellidos) AS conductor,
                    p.origen AS origen,
                    p.destino AS destino,
+                   p.detalle AS detalle,
                    p.estado_programacion AS estado,
                    p.monto_flete AS montoFlete,
-                   p.incidencia AS incidencia
-            FROM programacion_unidades p
-            JOIN clientes c ON c.ruc = p.ruc
-            JOIN conductores co ON co.id_conductor = p.id_conductor
-            WHERE 1=1 """);
-        List<Object> params = new ArrayList<>();
-        if (estado != null && !estado.isBlank()) {
-            sql.append(" AND p.estado_programacion = ? ");
-            params.add(estado);
-        }
-        filtroFecha(sql, params, "p.fecha_programacion", desde, hasta);
+                   (
+                       SELECT GROUP_CONCAT(DISTINCT f.numero_factura ORDER BY f.numero_factura SEPARATOR ', ')
+                       FROM facturas_programacion fp
+                       JOIN facturas f ON f.id_factura = fp.id_factura
+                       WHERE fp.codigo_viaje = p.codigo_viaje
+                   ) AS numeroFactura
+            """ + BASE_REPORTE_PROGRAMACION);
+        List<Object> params = filtrarViajes(sql, filtro, filtro.estado());
         sql.append(" ORDER BY p.fecha_programacion DESC, p.codigo_viaje DESC ");
         return consultar(sql, params);
     }
 
     @Override
-    public List<Map<String, Object>> facturasPorCobrar(String filtroCliente, boolean soloVencidas) {
+    public List<Map<String, Object>> incidenciasViajes(FiltroReporteProgramacionDTO filtro) {
         StringBuilder sql = new StringBuilder("""
-            SELECT f.id_factura AS idFactura,
-                   f.numero_factura AS numeroFactura,
+            SELECT p.codigo_viaje AS codigoViaje,
+                   p.tracto AS tracto,
+                   p.acoplado AS acoplado,
+                   (
+                       SELECT GROUP_CONCAT(CONCAT(g.serie, '-', g.correlativa) ORDER BY g.id_guia SEPARATOR ', ')
+                       FROM guias g
+                       WHERE g.codigo_viaje = p.codigo_viaje AND g.tipo_guia = '31'
+                   ) AS guiaTransportista,
+                   h.incidencias AS incidencia
+            """ + BASE_REPORTE_PROGRAMACION + """
+            JOIN historial_programacion h ON h.codigo_viaje = p.codigo_viaje
+            """);
+        List<Object> params = filtrarViajes(sql, filtro, filtro.estado());
+        sql.append(" ORDER BY p.fecha_programacion DESC, p.codigo_viaje DESC, h.fecha_hora, h.id_historial ");
+        return consultar(sql, params);
+    }
+
+    private static List<Object> filtrarViajes(StringBuilder sql, FiltroReporteProgramacionDTO filtro, String estado) {
+        sql.append(" WHERE 1=1 ");
+        List<Object> params = FiltrosProgramacionSql.aplicar(sql, filtro.comoFiltroViaje(estado));
+        filtroLike(sql, params, "CONCAT(p.origen, ' - ', p.destino)", filtro.ruta());
+        return params;
+    }
+
+    @Override
+    public List<Map<String, Object>> facturasPorCobrar(FiltroFacturasPendientesDTO filtro, String vencimiento, String estado) {
+        StringBuilder sql = new StringBuilder("""
+            SELECT documentos.* FROM (
+            SELECT abonos.id_finanzas,
+                   f.id_factura,
+                   f.numero_factura,
+                   f.fecha_emision,
+                   f.fecha_vcto,
                    f.ruc AS ruc,
-                   c.razon_social AS razonSocial,
-                   f.fecha_emision AS fechaEmision,
-                   f.fecha_vcto AS fechaVcto,
-                   c.dias_credito AS diasCredito,
-                   f.monto_total AS montoTotal,
-                   COALESCE(SUM(fi.monto_cobrado), 0) AS montoCobrado,
-                   f.monto_total - COALESCE(SUM(fi.monto_cobrado), 0) AS saldo,
-                   DATEDIFF(CURDATE(), f.fecha_vcto) AS diasVencido,
+                   c.razon_social,
+                   f.monto_total AS total_factura,
+                   COALESCE(abonos.totalCobrado, 0) AS total_cobrado,
+                   f.monto_total - COALESCE(abonos.totalCobrado, 0) AS saldo,
+                   CASE WHEN COALESCE(abonos.totalCobrado, 0) >= f.monto_total THEN 1 ELSE 0 END AS status_factura,
+                   DATEDIFF(f.fecha_vcto, CURDATE()) AS dias_vcto,
+                   CASE WHEN COALESCE(abonos.totalCobrado, 0) = 0 THEN 'PENDIENTE'
+                        WHEN abonos.totalCobrado >= f.monto_total THEN 'COBRADO'
+                        ELSE 'PARCIAL' END AS estado_cobro,
+                   c.dias_credito,
                    CASE WHEN f.fecha_vcto < CURDATE() THEN 'VENCIDA' ELSE 'VIGENTE' END AS situacion,
                    f.detraccion AS detraccion
             FROM facturas f
             LEFT JOIN clientes c ON c.ruc = f.ruc
-            LEFT JOIN finanzas fi ON fi.id_factura = f.id_factura
+            LEFT JOIN (
+                SELECT id_factura, MAX(id_finanzas) AS id_finanzas,
+                       SUM(CASE WHEN estado_cobro IN ('PARCIAL', 'COBRADO')
+                                THEN monto_cobrado ELSE 0 END) AS totalCobrado
+                FROM finanzas
+                GROUP BY id_factura
+            ) abonos ON abonos.id_factura = f.id_factura
             WHERE 1=1 """);
         List<Object> params = new ArrayList<>();
-        if (filtroCliente != null && !filtroCliente.isBlank()) {
+        if (filtro.filtro() != null && !filtro.filtro().isBlank()) {
             sql.append(" AND (f.ruc LIKE ? OR c.razon_social LIKE ?) ");
-            String like = "%" + filtroCliente.trim() + "%";
+            String like = "%" + filtro.filtro().strip() + "%";
             params.add(like);
             params.add(like);
         }
-        sql.append(" ").append("""
-            GROUP BY f.id_factura, f.numero_factura, f.ruc, c.razon_social, f.fecha_emision,
-                     f.fecha_vcto, c.dias_credito, f.monto_total, f.detraccion
-            HAVING saldo > 0 """);
-        if (soloVencidas) {
-            sql.append(" AND diasVencido > 0 ");
-        }
-        sql.append(" ORDER BY f.fecha_vcto ASC ");
-        return consultar(sql, params);
+        filtroLike(sql, params, "c.razon_social", filtro.razonSocial());
+        return consultarFacturas(sql, params, filtro, vencimiento, estado, true);
     }
 
     @Override
-    public List<Map<String, Object>> facturasPorPagar(String filtroProveedor, boolean soloVencidas) {
+    public List<Map<String, Object>> facturasPorPagar(FiltroFacturasPendientesDTO filtro, String vencimiento, String estado) {
         StringBuilder sql = new StringBuilder("""
+            SELECT documentos.* FROM (
             SELECT e.id_egreso AS idEgreso,
                    e.numero_documento AS numeroDocumento,
                    e.proveedor AS proveedor,
@@ -187,17 +226,45 @@ public class ReporteDaoImpl implements ReporteDao {
                    e.monto_total AS montoTotal,
                    e.monto_pagado AS montoPagado,
                    e.monto_total - e.monto_pagado AS saldo,
+                   CASE WHEN e.monto_pagado = 0 THEN 'PENDIENTE'
+                        WHEN e.monto_pagado >= e.monto_total THEN 'PAGADO'
+                        ELSE 'PARCIAL' END AS estadoCobro,
                    DATEDIFF(CURDATE(), e.fecha_vcto) AS diasVencido,
                    CASE WHEN e.fecha_vcto < CURDATE() THEN 'VENCIDA' ELSE 'VIGENTE' END AS situacion
             FROM egresos e
-            WHERE e.monto_total - e.monto_pagado > 0 """);
+            WHERE 1=1 """);
         List<Object> params = new ArrayList<>();
-        filtroLike(sql, params, "e.proveedor", filtroProveedor);
-        if (soloVencidas) {
-            sql.append(" AND e.fecha_vcto < CURDATE() ");
+        filtroLike(sql, params, "e.proveedor", filtro.filtro());
+        filtroLike(sql, params, "e.proveedor", filtro.razonSocial());
+        return consultarFacturas(sql, params, filtro, vencimiento, estado, false);
+    }
+
+    private List<Map<String, Object>> consultarFacturas(StringBuilder sql, List<Object> params,
+                                                        FiltroFacturasPendientesDTO filtro, String vencimiento,
+                                                        String estado, boolean porCobrar) {
+        String fechaEmision = porCobrar ? "fecha_emision" : "fechaEmision";
+        String fechaVcto = porCobrar ? "fecha_vcto" : "fechaVcto";
+        String estadoCobro = porCobrar ? "estado_cobro" : "estadoCobro";
+        sql.append(" ) documentos WHERE 1=1 ");
+        filtroFecha(sql, params, "documentos." + fechaVcto, filtro.fechaInicio(), filtro.fechaFin());
+        if (vencimiento != null) {
+            sql.append(" AND documentos.situacion = ? ");
+            params.add(vencimiento);
         }
-        sql.append(" ORDER BY e.fecha_vcto ASC ");
-        return consultar(sql, params);
+        if (estado == null) {
+            sql.append(" AND documentos.saldo > 0 ");
+        } else {
+            sql.append(" AND documentos.").append(estadoCobro).append(" = ? ");
+            params.add(estado);
+        }
+        sql.append(" ORDER BY documentos.").append(fechaVcto).append(" ASC ");
+        ColumnMapRowMapper mapper = new ColumnMapRowMapper();
+        return jdbcTemplate.query(sql.toString(), (fila, numeroFila) -> {
+            Map<String, Object> documento = mapper.mapRow(fila, numeroFila);
+            documento.put(fechaEmision, fila.getObject(fechaEmision, LocalDate.class));
+            documento.put(fechaVcto, fila.getObject(fechaVcto, LocalDate.class));
+            return documento;
+        }, params.toArray());
     }
 
     @Override

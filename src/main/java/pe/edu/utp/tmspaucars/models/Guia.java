@@ -5,9 +5,13 @@ import lombok.*;
 import java.time.LocalDateTime;
 
 @Entity
-@Table(name = "guias")
+@Table(name = "guias", uniqueConstraints = @UniqueConstraint(
+        name = Guia.RESTRICCION_IDENTIDAD,
+        columnNames = {"tipo_guia", "serie", "correlativa"}))
 @Getter @Setter @NoArgsConstructor @AllArgsConstructor @Builder
 public class Guia {
+
+    public static final String RESTRICCION_IDENTIDAD = "uk_guias_tipo_serie_correlativa";
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

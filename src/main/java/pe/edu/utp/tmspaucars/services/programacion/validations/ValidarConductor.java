@@ -18,13 +18,13 @@ public class ValidarConductor implements ValidacionProgramacion {
     @Override
     public void validar(ProgramacionRequestDTO programacion) {
         Conductor conductor = conductorRepository.findById(programacion.idConductor())
-                .orElseThrow(() -> new RuntimeException("Error: El conductor con DNI " + programacion.idConductor() + " no existe."));
+                .orElseThrow(() -> new RuntimeException("El conductor con DNI " + programacion.idConductor() + " no existe."));
 
         if (conductor.getVctoLicencia().isBefore(LocalDate.now())) {
-            throw new RuntimeException("Error: La licencia del conductor está vencida.");
+            throw new RuntimeException("La licencia del conductor está vencida.");
         }
         if (!conductor.getEstadoDisponibilidad().equalsIgnoreCase("ACTIVO")) {
-            throw new RuntimeException("Error: El conductor no se encuentra ACTIVO.");
+            throw new RuntimeException("El conductor no se encuentra ACTIVO.");
         }
     }
 }

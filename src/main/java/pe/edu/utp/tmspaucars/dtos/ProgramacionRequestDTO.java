@@ -14,6 +14,7 @@ public record ProgramacionRequestDTO(
         @NotBlank @Size(max = 10) String idConductor,
         @NotBlank @Size(max = 100) String origen,
         @NotBlank @Size(max = 100) String destino,
+        @NotBlank @Size(max = 2550) String detalle,
         @NotNull @Positive @Digits(integer = 8, fraction = 2) BigDecimal montoFlete,
         @NotNull Integer idUsuario) {
 

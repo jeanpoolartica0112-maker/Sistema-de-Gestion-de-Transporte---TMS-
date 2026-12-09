@@ -16,7 +16,6 @@ import java.time.LocalDate;
 @AllArgsConstructor
 @Builder
 public class Unidad {
-
     @Id
     @Column(name = "placa", length = 15)
     private String placa;
@@ -39,6 +38,7 @@ public class Unidad {
     @Column(name = "fecha_revision_tecnica", nullable = false)
     private LocalDate fechaRevisionTecnica;
 
-    @Column(name = "fecha_permiso_mtc", nullable = false)
-    private LocalDate fechaPermisoMtc;
+    @Column(name = "usuario", nullable = false)
+    private Integer idUsuario;
+
 }

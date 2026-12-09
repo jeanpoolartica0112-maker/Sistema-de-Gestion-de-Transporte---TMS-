@@ -1,6 +1,7 @@
 package pe.edu.utp.tmspaucars.controllers;
 
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -9,6 +10,7 @@ import pe.edu.utp.tmspaucars.dtos.UnidadResponseDTO;
 import pe.edu.utp.tmspaucars.services.unidad.UnidadService;
 
 import java.util.List;
+import java.util.NoSuchElementException;
 
 @RestController
 @RequestMapping("/api/unidades")
@@ -20,7 +22,8 @@ public class UnidadController {
     @PostMapping
     public ResponseEntity<?> crear(@RequestBody UnidadRequestDTO dto) {
         try {
-            return ResponseEntity.status(HttpStatus.CREATED).body(unidadService.crearUnidad(dto));
+            UnidadResponseDTO respuesta = UnidadResponseDTO.from(unidadService.crearUnidad(dto));
+            return ResponseEntity.status(HttpStatus.CREATED).body(respuesta);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(e.getMessage());
         }
@@ -56,8 +59,13 @@ public class UnidadController {
         try {
             unidadService.eliminar(placa);
             return ResponseEntity.noContent().build();
-        } catch (RuntimeException e) {
+        } catch (NoSuchElementException e) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+        } catch (IllegalStateException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(e.getMessage());
+        } catch (DataIntegrityViolationException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT)
+                    .body("No se puede eliminar la unidad porque tiene registros asociados.");
         }
     }
 }

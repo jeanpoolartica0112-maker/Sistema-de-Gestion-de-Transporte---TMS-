@@ -6,12 +6,14 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import pe.edu.utp.tmspaucars.dao.UnidadRepository;
+import pe.edu.utp.tmspaucars.dao.programacion.ProgramacionRepository;
 import pe.edu.utp.tmspaucars.dtos.UnidadRequestDTO;
 import pe.edu.utp.tmspaucars.dtos.UnidadResponseDTO;
 import pe.edu.utp.tmspaucars.models.Unidad;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.NoSuchElementException;
 import java.util.stream.Collectors;
 
 @Slf4j
@@ -20,6 +22,7 @@ import java.util.stream.Collectors;
 public class UnidadServiceImpl implements UnidadService {
 
     private final UnidadRepository unidadRepository;
+    private final ProgramacionRepository programacionRepository;
 
     @Override
     public Unidad crearUnidad(UnidadRequestDTO dto) {
@@ -28,6 +31,8 @@ public class UnidadServiceImpl implements UnidadService {
 
         Preconditions.checkArgument(dto.capacidadCarga() != null && dto.capacidadCarga() > 0,
                 "La capacidad de carga debe ser mayor a 0");
+
+        Preconditions.checkArgument(dto.idUsuario() != null, "El idUsuario es obligatorio");
 
         Preconditions.checkArgument(dto.fechaSoat() != null && dto.fechaSoat().isAfter(LocalDate.now().minusDays(1)),
                 "La fecha del SOAT no puede ser anterior a hoy");
@@ -43,7 +48,7 @@ public class UnidadServiceImpl implements UnidadService {
                 .certificadoVehicular(dto.certificadoVehicular())
                 .fechaSoat(dto.fechaSoat())
                 .fechaRevisionTecnica(dto.fechaRevisionTecnica())
-                .fechaPermisoMtc(dto.fechaPermisoMtc())
+                .idUsuario(dto.idUsuario())
                 .build();
 
         return unidadRepository.save(unidad);
@@ -51,8 +56,9 @@ public class UnidadServiceImpl implements UnidadService {
 
     @Override
     public List<UnidadResponseDTO> listarTodas() {
+        LocalDate hoy = LocalDate.now();
         return unidadRepository.findAll().stream()
-            .map(UnidadResponseDTO::from)
+            .map(unidad -> UnidadResponseDTO.from(unidad, hoy))
             .collect(Collectors.toList());
     }
 
@@ -60,14 +66,14 @@ public class UnidadServiceImpl implements UnidadService {
     public UnidadResponseDTO obtenerPorPlaca(String placa) {
         return unidadRepository.findById(placa)
                 .map(UnidadResponseDTO::from)
-                .orElseThrow(() -> new RuntimeException("Unidad no encontrada con placa: " + placa));
+                .orElseThrow(() -> new RuntimeException("Placa "+ placa + " no encontrada en la BD"));
     }
 
     @Override
     @Transactional
     public UnidadResponseDTO actualizar(String placa, UnidadRequestDTO dto) {
         Unidad unidad = unidadRepository.findById(placa)
-                .orElseThrow(() -> new RuntimeException("Unidad no encontrada con placa: " + placa));
+                .orElseThrow(() -> new RuntimeException("Placa "+ placa + " no encontrada en la BD"));
 
         Preconditions.checkArgument(dto.capacidadCarga() != null && dto.capacidadCarga() > 0, "La capacidad de carga debe ser mayor a 0");
 
@@ -77,7 +83,7 @@ public class UnidadServiceImpl implements UnidadService {
         unidad.setCertificadoVehicular(dto.certificadoVehicular());
         unidad.setFechaSoat(dto.fechaSoat());
         unidad.setFechaRevisionTecnica(dto.fechaRevisionTecnica());
-        unidad.setFechaPermisoMtc(dto.fechaPermisoMtc());
+//        unidad.setFechaPermisoMtc(dto.fechaPermisoMtc());
 
 
         Unidad actualizada = unidadRepository.save(unidad);
@@ -88,10 +94,16 @@ public class UnidadServiceImpl implements UnidadService {
     @Override
     @Transactional
     public void eliminar(String placa) {
-        if (!unidadRepository.existsById(placa)) {
-            throw new RuntimeException("No se puede eliminar. Unidad no encontrada con placa: " + placa);
-        }
-        unidadRepository.deleteById(placa);
+        Unidad unidad = unidadRepository.findParaEliminarByPlaca(placa)
+                .orElseThrow(() -> new NoSuchElementException("Unidad no encontrada con placa: " + placa));
+
+        Preconditions.checkState(
+                !programacionRepository.existsByTractoOrAcoplado(unidad.getPlaca(), unidad.getPlaca()),
+                "No se puede eliminar la unidad %s porque está asignada a un viaje.", unidad.getPlaca()
+        );
+
+        unidadRepository.delete(unidad);
+        unidadRepository.flush();
         log.info("Unidad {} eliminada", placa);
     }
 }

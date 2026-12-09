@@ -24,6 +24,11 @@ public class ConductorController {
         return conductorService.listarConductores();
     }
 
+    @GetMapping("/buscar")
+    public List<Conductor> buscar(@RequestParam(name = "filtro", required = false) String filtro) {
+        return conductorService.buscarConductores(filtro);
+    }
+
     @GetMapping("/{dni}")
     public ResponseEntity<Conductor> obtenerPorId(@PathVariable String dni) {
         return conductorService.obtenerConductorPorId(dni)

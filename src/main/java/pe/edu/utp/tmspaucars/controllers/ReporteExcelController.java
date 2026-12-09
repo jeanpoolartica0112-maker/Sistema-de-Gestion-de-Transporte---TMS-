@@ -8,9 +8,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import pe.edu.utp.tmspaucars.dtos.FiltroFacturasPendientesDTO;
+import pe.edu.utp.tmspaucars.dtos.programacion.FiltroReporteProgramacionDTO;
 import pe.edu.utp.tmspaucars.services.reportes.ExcelReporteService;
 import pe.edu.utp.tmspaucars.services.reportes.ReporteService;
 
@@ -50,15 +53,13 @@ public class ReporteExcelController {
     }
 
     @GetMapping("/viajes-por-estado")
-    public ResponseEntity<?> viajesPorEstado(
-            @RequestParam(required = false) String estado,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaInicio,
-            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fechaFin) {
+    public ResponseEntity<?> viajesPorEstado(@ModelAttribute FiltroReporteProgramacionDTO filtro) {
         try {
-            Map<String, Object> r = reporteService.viajesPorEstado(estado, fechaInicio, fechaFin);
+            Map<String, Object> r = reporteService.viajesPorEstado(filtro);
             LinkedHashMap<String, List<Map<String, Object>>> hojas = new LinkedHashMap<>();
             hojas.put("Resumen por estado", lista(r.get("resumen")));
             hojas.put("Viajes", lista(r.get("viajes")));
+            hojas.put("Incidencias", lista(r.get("incidencias")));
             return xlsx("viajes-por-estado", hojas);
         } catch (IllegalArgumentException e) {
             return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
@@ -66,12 +67,9 @@ public class ReporteExcelController {
     }
 
     @GetMapping("/facturas-pendientes")
-    public ResponseEntity<?> facturasPendientes(
-            @RequestParam(defaultValue = "COBRAR") String tipo,
-            @RequestParam(required = false) String filtro,
-            @RequestParam(defaultValue = "false") boolean soloVencidas) {
+    public ResponseEntity<?> facturasPendientes(@ModelAttribute FiltroFacturasPendientesDTO filtro) {
         try {
-            Map<String, Object> r = reporteService.facturasPendientes(tipo, filtro, soloVencidas);
+            Map<String, Object> r = reporteService.facturasPendientes(filtro);
             LinkedHashMap<String, List<Map<String, Object>>> hojas = new LinkedHashMap<>();
             hojas.put("Resumen", List.of(fila(r, "tipo", "totalDocumentos", "totalSaldo", "totalVencido")));
             hojas.put("Facturas pendientes", lista(r.get("datos")));
