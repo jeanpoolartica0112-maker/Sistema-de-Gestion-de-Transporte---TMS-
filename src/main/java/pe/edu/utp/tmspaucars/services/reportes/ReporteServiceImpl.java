@@ -4,17 +4,20 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
+import pe.edu.utp.tmspaucars.dao.finanzas.CobroDao;
 import pe.edu.utp.tmspaucars.dao.reportes.ReporteDao;
 import pe.edu.utp.tmspaucars.dtos.FiltroFacturasPendientesDTO;
+import pe.edu.utp.tmspaucars.dtos.FiltroReporteCobrosDTO;
 import pe.edu.utp.tmspaucars.dtos.programacion.FiltroReporteProgramacionDTO;
 import pe.edu.utp.tmspaucars.models.EstadoProgramacion;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 
@@ -23,6 +26,7 @@ import java.util.TreeMap;
 public class ReporteServiceImpl implements ReporteService {
 
     private final ReporteDao reporteDao;
+    private final CobroDao cobroDao;
 
     private static void validarRango(LocalDate desde, LocalDate hasta) {
         if (desde != null && hasta != null && desde.isAfter(hasta)) {
@@ -88,10 +92,9 @@ public class ReporteServiceImpl implements ReporteService {
     @Override
     public Map<String, Object> facturasPendientes(FiltroFacturasPendientesDTO filtro) {
         validarRango(filtro.fechaInicio(), filtro.fechaFin());
-        String tipo = filtro.tipo() == null || filtro.tipo().isBlank()
-                ? "COBRAR" : filtro.tipo().strip().toUpperCase(Locale.ROOT);
-        String vencimiento = estadoVencimiento(filtro);
-        String estadoCobro = estadoCobro(filtro.estadoCobro(), tipo);
+        String tipo = filtro.tipoNormalizado();
+        String vencimiento = filtro.vencimientoNormalizado();
+        String estadoCobro = filtro.estadoCobroNormalizado();
         List<Map<String, Object>> datos = switch (tipo) {
             case "COBRAR" -> reporteDao.facturasPorCobrar(filtro, vencimiento, estadoCobro);
             case "PAGAR" -> reporteDao.facturasPorPagar(filtro, vencimiento, estadoCobro);
@@ -117,34 +120,124 @@ public class ReporteServiceImpl implements ReporteService {
         return resp;
     }
 
-    private static String estadoVencimiento(FiltroFacturasPendientesDTO filtro) {
-        String estado = filtro.estadoVencimiento();
-        if (estado == null || estado.isBlank()) {
-            return Boolean.TRUE.equals(filtro.soloVencidas()) ? "VENCIDA" : null;
+    @Override
+    public Map<String, Object> comportamientoPago(FiltroFacturasPendientesDTO filtro) {
+        validarRango(filtro.fechaInicio(), filtro.fechaFin());
+        if (!"COBRAR".equals(filtro.tipoNormalizado())) {
+            throw new IllegalArgumentException("El comportamiento de pago de clientes admite tipo COBRAR.");
         }
-        return switch (estado.strip().toUpperCase(Locale.ROOT)) {
-            case "VIGENTE" -> "VIGENTE";
-            case "VENCIDA", "VENCIDO" -> "VENCIDA";
-            default -> throw new IllegalArgumentException("Estado de vencimiento inválido. Use VIGENTE o VENCIDA.");
-        };
+        String vencimiento = filtro.vencimientoNormalizado();
+        String estado = filtro.estadoCobroNormalizado();
+        List<Map<String, Object>> facturas = new ArrayList<>();
+        Map<String, List<Map<String, Object>>> porCliente = new LinkedHashMap<>();
+        for (Map<String, Object> documento : reporteDao.facturasComportamientoPago(filtro, vencimiento, estado)) {
+            Map<String, Object> factura = new LinkedHashMap<>(documento);
+            factura.put("puntualidad", evaluarPuntualidad(factura));
+            facturas.add(factura);
+            porCliente.computeIfAbsent((String) factura.get("ruc"), ruc -> new ArrayList<>()).add(factura);
+        }
+
+        Map<String, Object> resp = rango(filtro.fechaInicio(), filtro.fechaFin());
+        resp.put("tipo", "COBRAR");
+        resp.put("tipoFecha", filtro.tipoFecha());
+        resp.put("totalClientes", porCliente.size());
+        resp.put("totalDocumentos", facturas.size());
+        resp.put("datos", porCliente.values().stream().map(ReporteServiceImpl::resumirCliente).toList());
+        resp.put("facturas", facturas);
+        return resp;
     }
 
-    private static String estadoCobro(String estado, String tipo) {
-        if (estado == null || estado.isBlank()) {
-            return null;
+    private enum Puntualidad {
+        PAGADA_A_TIEMPO, PAGADA_TARDE, VENCIDA_PENDIENTE, VIGENTE_PENDIENTE
+    }
+
+    private static Puntualidad evaluarPuntualidad(Map<String, Object> factura) {
+        LocalDate fechaPago = (LocalDate) factura.get("fecha_pago_total");
+        if (fechaPago != null) {
+            LocalDate vencimiento = (LocalDate) factura.get("fecha_vcto");
+            return fechaPago.isAfter(vencimiento) ? Puntualidad.PAGADA_TARDE : Puntualidad.PAGADA_A_TIEMPO;
         }
-        return switch (estado.strip().toUpperCase(Locale.ROOT)) {
-            case "PENDIENTE" -> "PENDIENTE";
-            case "PARCIAL" -> "PARCIAL";
-            case "COBRADO", "COBRADA", "PAGADO", "PAGADA" -> "PAGAR".equals(tipo) ? "PAGADO" : "COBRADO";
-            default -> throw new IllegalArgumentException("Estado de cobro inválido. Use PENDIENTE, PARCIAL o COBRADO.");
-        };
+        return "VENCIDA".equals(factura.get("situacion"))
+                ? Puntualidad.VENCIDA_PENDIENTE : Puntualidad.VIGENTE_PENDIENTE;
+    }
+
+    private static Map<String, Object> resumirCliente(List<Map<String, Object>> facturas) {
+        int pagadasATiempo = 0;
+        int pagadasTarde = 0;
+        int vencidasPendientes = 0;
+        int vigentesPendientes = 0;
+        for (Map<String, Object> factura : facturas) {
+            switch ((Puntualidad) factura.get("puntualidad")) {
+                case PAGADA_A_TIEMPO -> pagadasATiempo++;
+                case PAGADA_TARDE -> pagadasTarde++;
+                case VENCIDA_PENDIENTE -> vencidasPendientes++;
+                case VIGENTE_PENDIENTE -> vigentesPendientes++;
+            }
+        }
+
+        int evaluadas = pagadasATiempo + pagadasTarde + vencidasPendientes;
+        BigDecimal porcentaje = null;
+        String nivel = "SIN_DATOS_EVALUABLES";
+        if (evaluadas > 0) {
+            porcentaje = BigDecimal.valueOf(100L * pagadasATiempo)
+                    .divide(BigDecimal.valueOf(evaluadas), 2, RoundingMode.HALF_UP);
+            if (pagadasATiempo == evaluadas) {
+                nivel = "PUNTUAL";
+            } else {
+                nivel = pagadasATiempo == 0 ? "IMPUNTUAL" : "IRREGULAR";
+            }
+        }
+
+        Map<String, Object> primeraFactura = facturas.getFirst();
+        Map<String, Object> fila = new LinkedHashMap<>();
+        fila.put("ruc", primeraFactura.get("ruc"));
+        fila.put("razon_social", primeraFactura.get("razon_social"));
+        fila.put("total_facturas", facturas.size());
+        fila.put("facturas_evaluadas", evaluadas);
+        fila.put("pagadas_a_tiempo", pagadasATiempo);
+        fila.put("pagadas_tarde", pagadasTarde);
+        fila.put("vencidas_pendientes", vencidasPendientes);
+        fila.put("vigentes_pendientes", vigentesPendientes);
+        fila.put("porcentaje_puntualidad", porcentaje);
+        fila.put("nivel_pago", nivel);
+        return fila;
+    }
+
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public Map<String, Object> cobros(FiltroReporteCobrosDTO filtro) {
+        validarRango(filtro.fechaInicio(), filtro.fechaFin());
+        if (filtro.idCobro() != null && filtro.idCobro() <= 0) {
+            throw new IllegalArgumentException("El id del cobro debe ser positivo.");
+        }
+
+        List<Map<String, Object>> resumenes = cobroDao.listarCobros(filtro);
+        Map<Object, List<Map<String, Object>>> porCobro = new HashMap<>();
+        if (!resumenes.isEmpty()) {
+            for (Map<String, Object> abono : cobroDao.listarFacturasDelCobro(filtro)) {
+                porCobro.computeIfAbsent(abono.get("id_cobro"), id -> new ArrayList<>()).add(abono);
+            }
+        }
+        List<Map<String, Object>> datos = new ArrayList<>(resumenes.size());
+        for (Map<String, Object> resumen : resumenes) {
+            Map<String, Object> cobro = new LinkedHashMap<>(resumen);
+            cobro.put("facturas", porCobro.getOrDefault(cobro.get("id_cobro"), List.of()));
+            datos.add(cobro);
+        }
+
+        Map<String, Object> resp = rango(filtro.fechaInicio(), filtro.fechaFin());
+        resp.put("totalCobros", datos.size());
+        resp.put("datos", datos);
+        return resp;
     }
 
     @Override
     public Map<String, Object> resumenFinanciero(LocalDate desde, LocalDate hasta) {
-        if (desde == null || hasta == null) {
-            throw new IllegalArgumentException("Debe indicar fechaInicio y fechaFin");
+        if (desde == null) {
+            throw new IllegalArgumentException("Debe indicar fechaInicio en formato YYYY-MM-DD.");
+        }
+        if (hasta == null) {
+            throw new IllegalArgumentException("Debe indicar fechaFin en formato YYYY-MM-DD.");
         }
         validarRango(desde, hasta);
 
@@ -152,7 +245,9 @@ public class ReporteServiceImpl implements ReporteService {
         for (Map<String, Object> r : reporteDao.ingresosPorMes(desde, hasta)) {
             porPeriodo.computeIfAbsent(String.valueOf(r.get("periodo")), k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO})[0] = dec(r.get("total"));
         }
-        for (Map<String, Object> r : reporteDao.egresosPorMes(desde, hasta)) {
+        var egresosPorMes = reporteDao.egresosPorMes(desde, hasta);
+        boolean egresosDisponibles = egresosPorMes.isPresent();
+        for (Map<String, Object> r : egresosPorMes.orElseGet(List::of)) {
             porPeriodo.computeIfAbsent(String.valueOf(r.get("periodo")), k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO})[1] = dec(r.get("total"));
         }
 
@@ -167,15 +262,16 @@ public class ReporteServiceImpl implements ReporteService {
             Map<String, Object> fila = new LinkedHashMap<>();
             fila.put("periodo", e.getKey());
             fila.put("ingresos", ing);
-            fila.put("egresos", egr);
-            fila.put("balance", ing.subtract(egr));
+            fila.put("egresos", egresosDisponibles ? egr : null);
+            fila.put("balance", egresosDisponibles ? ing.subtract(egr) : null);
             detalle.add(fila);
         }
 
         Map<String, Object> resp = new LinkedHashMap<>(rango(desde, hasta));
         resp.put("totalIngresos", totalIngresos);
-        resp.put("totalEgresos", totalEgresos);
-        resp.put("balance", totalIngresos.subtract(totalEgresos));
+        resp.put("totalEgresos", egresosDisponibles ? totalEgresos : null);
+        resp.put("balance", egresosDisponibles ? totalIngresos.subtract(totalEgresos) : null);
+        resp.put("egresosDisponibles", egresosDisponibles);
         resp.put("detallePorMes", detalle);
         return resp;
     }
