@@ -38,15 +38,18 @@ public class AuthController {
                 && passwordEncoder.matches(dto.password(), encontrado.get().getPassword());
 
         if (!valido) {
+            log.warn("evento=LOGIN_RECHAZADO estado=401 idUsuario={}", encontrado.map(Usuario::getIdUsuario).orElse(null));
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
                     .body("Usuario o contraseña incorrectos");
         }
 
         Usuario u = encontrado.get();
+        String token = tokenService.emitir(u.getIdUsuario());
+        log.info("evento=LOGIN_EXITOSO estado=200 idUsuario={}", u.getIdUsuario());
         return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .body(new LoginResponseDTO(
                         u.getIdUsuario(), u.getUsername(), u.getNombreCompleto(), u.getRol(),
-                        tokenService.emitir(u.getIdUsuario()), TokenService.VIGENCIA.toSeconds()));
+                        token, TokenService.VIGENCIA.toSeconds()));
     }
 }
