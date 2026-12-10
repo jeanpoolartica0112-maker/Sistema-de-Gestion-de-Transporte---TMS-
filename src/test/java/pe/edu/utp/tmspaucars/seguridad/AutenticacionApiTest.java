@@ -3,7 +3,10 @@ package pe.edu.utp.tmspaucars.seguridad;
 import com.jayway.jsonpath.JsonPath;
 import jakarta.servlet.Filter;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -24,6 +27,7 @@ import pe.edu.utp.tmspaucars.services.usuario.UsuarioService;
 
 import java.util.Optional;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
@@ -32,12 +36,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+@ExtendWith(OutputCaptureExtension.class)
 class AutenticacionApiTest {
     private static final String REPORTE = "/api/reportes/facturas-pendientes";
     private static final String LOGIN = "/api/auth/login";
 
     @Test
-    void validaElTokenYElEstadoDelUsuarioEnCadaPeticion() throws Exception {
+    void validaElTokenYElEstadoDelUsuarioEnCadaPeticion(CapturedOutput logs) throws Exception {
         try (var context = new AnnotationConfigWebApplicationContext()) {
             context.setServletContext(new MockServletContext());
             context.register(Config.class);
@@ -65,7 +70,7 @@ class AutenticacionApiTest {
                     .addFilters(context.getBean("springSecurityFilterChain", Filter.class))
                     .build();
 
-            mvc.perform(get(REPORTE))
+            mvc.perform(get(REPORTE).queryParam("prueba", "dato-no-registrado"))
                     .andExpect(status().isUnauthorized())
                     .andExpect(header().string(HttpHeaders.WWW_AUTHENTICATE, "Bearer"));
             mvc.perform(get(REPORTE).header(HttpHeaders.AUTHORIZATION, "Bearer invalido"))
@@ -83,7 +88,8 @@ class AutenticacionApiTest {
                     .andReturn().getResponse().getContentAsString();
             String authorization = "Bearer " + JsonPath.<String>read(respuesta, "$.token");
 
-            mvc.perform(get(REPORTE).header(HttpHeaders.AUTHORIZATION, authorization))
+            mvc.perform(get(REPORTE).queryParam("razonSocial", "cliente-privado")
+                            .header(HttpHeaders.AUTHORIZATION, authorization))
                     .andExpect(status().isOk());
             mvc.perform(get(REPORTE)).andExpect(status().isUnauthorized());
             mvc.perform(post("/api/usuarios").header(HttpHeaders.AUTHORIZATION, authorization)
@@ -98,6 +104,16 @@ class AutenticacionApiTest {
             usuario.setEstado(0);
             mvc.perform(get(REPORTE).header(HttpHeaders.AUTHORIZATION, authorization))
                     .andExpect(status().isUnauthorized());
+
+            assertThat(logs.getAll())
+                    .contains("evento=LOGIN_EXITOSO estado=200 idUsuario=7",
+                            "evento=LOGIN_RECHAZADO estado=401 idUsuario=7",
+                            "evento=ACCESO_RECHAZADO estado=401 metodo=GET ruta=" + REPORTE,
+                            "evento=ACCESO_DENEGADO estado=403 metodo=POST ruta=/api/usuarios idUsuario=7",
+                            "evento=SOLICITUD_API metodo=GET ruta=" + REPORTE + " estado=200 idUsuario=7 conParametros=true",
+                            "evento=SOLICITUD_API metodo=POST ruta=/api/usuarios estado=201 idUsuario=7 conParametros=false")
+                    .doesNotContain(authorization.substring("Bearer ".length()), "Bearer invalido",
+                            "clave", "incorrecta", "dato-no-registrado", "cliente-privado");
         }
     }
 
